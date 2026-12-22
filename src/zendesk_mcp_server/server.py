@@ -191,6 +191,15 @@ def create_ticket_comment(ticket_id: int, comment: str, public: bool = True) -> 
     return f"Comment created successfully: {result}"
 
 
+@server.tool(name="add_internal_note", description="Add a private note with a release-watch draft to a Zendesk ticket. Never visible to the customer. Returns 'Refused: ...' when the ticket is not allowed or already has the note.")
+def add_internal_note(ticket_id: int, note: str, release_version: str) -> str:
+    return zendesk_client.add_internal_note(
+        ticket_id=ticket_id,
+        note=note,
+        release_version=release_version,
+    )
+
+
 @server.tool(name="update_ticket", description="Update fields on an existing Zendesk ticket (e.g., status, priority, assignee_id)")
 def update_ticket(
     ticket_id: int,
