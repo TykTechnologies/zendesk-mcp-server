@@ -150,39 +150,52 @@ class ZendeskClient:
         except Exception as e:
             raise Exception(f"Failed to post comment on ticket {ticket_id}: {str(e)}")
 
-    def add_internal_note(self, ticket_id: int, note: str, release_version: str) -> str:
+    def add_internal_note(self, ticket_id: int, note: str, release_version: str, jira_keys: List[str]) -> str:
         """
         Add a private note holding a release-watch draft. There is deliberately no way to make it
-        public. Test mode: only the ticket in ZENDESK_NOTE_TEST_TICKET_ID is accepted, and only
-        while it carries the release-watch-test tag. If the variable is unset, every ticket is refused.
+        public. Pilot: only tickets tagged release-watch-pilot are accepted. An on-hold ticket is
+        set to open in the same update. jira_keys are the fixed bugs the note covers: a ticket whose
+        earlier notes already cover all of them is refused, whatever the release.
         """
-        if str(ticket_id) != os.getenv("ZENDESK_NOTE_TEST_TICKET_ID", "").strip():
-            return f"Refused: #{ticket_id} is not the test ticket. Nothing was posted."
         if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", release_version):
             return "Refused: release_version must be number.number.number. Nothing was posted."
+        if not jira_keys or not all(re.fullmatch(r"TT-[0-9]+", key) for key in jira_keys):
+            return "Refused: jira_keys must list the TT keys this note covers. Nothing was posted."
         if not note.strip():
             return "Refused: the note is empty. Nothing was posted."
         try:
             # Zenpy caches tickets; the tag and status checks must see the current ticket.
             self.client.purge_cache("ticket")
             ticket = self.client.tickets(id=ticket_id)
-            if "release-watch-test" not in (ticket.tags or []):
-                return f"Refused: #{ticket_id} has no release-watch-test tag. Nothing was posted."
-            if ticket.status == "closed":
-                return f"Refused: #{ticket_id} is closed. Nothing was posted."
-            marker = f"[release-watch {release_version}]"
+            if "release-watch-pilot" not in (ticket.tags or []):
+                return f"Refused: #{ticket_id} has no release-watch-pilot tag. Nothing was posted."
+            if ticket.status not in ("new", "open", "pending", "hold"):
+                return f"Refused: #{ticket_id} is {ticket.status}. Nothing was posted."
+            covered = set()
             for existing in self.client.tickets.comments(ticket=ticket_id):
-                if not existing.public and (existing.body or "").lstrip().startswith(marker):
+                header = re.match(r"\s*\[release-watch ([0-9.]+)([^\]]*)\]", existing.body or "")
+                if existing.public or not header:
+                    continue
+                keys = re.findall(r"TT-[0-9]+", header.group(2))
+                # The first notes had no keys in their header, only the version.
+                if not keys and header.group(1) == release_version:
                     return f"Refused: already posted on #{ticket_id} for {release_version}. Nothing was posted."
-            # Send only the id and the comment, so no other ticket field can be overwritten.
+                covered.update(keys)
+            if covered.issuperset(jira_keys):
+                return f"Refused: already posted on #{ticket_id} for {', '.join(jira_keys)}. Nothing was posted."
+            reopen = {"status": "open"} if ticket.status == "hold" else {}
+            # Send only the id, the comment and that status, so no other field can be overwritten.
             self.client.tickets.update(ZenpyTicket(
                 id=ticket_id,
                 comment=Comment(
-                    body=f"{marker} Draft reply, review before sending:\n\n{note.strip()}",
+                    body=f"[release-watch {release_version}: {', '.join(jira_keys)}] "
+                         f"Draft reply, review before sending:\n\n{note.strip()}",
                     public=False,
                 ),
+                **reopen,
             ))
-            return f"Internal note posted on #{ticket_id}."
+            moved = " Status changed from on-hold to open." if reopen else ""
+            return f"Internal note posted on #{ticket_id}.{moved}"
         except Exception as e:
             raise Exception(f"Failed to add internal note on ticket {ticket_id}: {str(e)}")
 
