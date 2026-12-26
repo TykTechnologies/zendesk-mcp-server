@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Dict, Any, List
 
 from zenpy import Zenpy
+from zenpy.lib.exception import APIException
 from zenpy.lib.api_objects import Comment
 from zenpy.lib.api_objects import Ticket as ZenpyTicket
 
@@ -155,7 +156,7 @@ class ZendeskClient:
         Add a private note holding a release-watch draft. There is deliberately no way to make it
         public. Pilot: only tickets tagged release-watch-pilot are accepted. An on-hold ticket is
         set to open in the same update. jira_keys are the fixed bugs the note covers: a ticket whose
-        earlier notes already cover all of them is refused, whatever the release.
+        earlier notes cover even part of the draft is refused, whatever the release.
         """
         if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", release_version):
             return "Refused: release_version must be number.number.number. Nothing was posted."
@@ -171,6 +172,19 @@ class ZendeskClient:
                 return f"Refused: #{ticket_id} has no release-watch-pilot tag. Nothing was posted."
             if ticket.status not in ("new", "open", "pending", "hold"):
                 return f"Refused: #{ticket_id} is {ticket.status}. Nothing was posted."
+            if not ticket.updated_at:
+                return f"Refused: cannot check for concurrent changes on #{ticket_id}."
+            # Use the same Jira Issues field as the release-watch lookup. A search
+            # result or a TT key mentioned in the subject is not a ticket link.
+            linked = {
+                key.strip()
+                for field in ticket.custom_fields or []
+                if str(field.get("id")) == "360015511059"
+                for key in str(field.get("value") or "").split(",")
+            }
+            requested = set(jira_keys)
+            if requested != set(re.findall(r"\bTT-[0-9]+\b", note)) or not requested <= linked:
+                return f"Refused: draft keys must match jira_keys and be linked to #{ticket_id}."
             covered = set()
             for existing in self.client.tickets.comments(ticket=ticket_id):
                 header = re.match(r"\s*\[release-watch ([0-9.]+)([^\]]*)\]", existing.body or "")
@@ -181,12 +195,16 @@ class ZendeskClient:
                 if not keys and header.group(1) == release_version:
                     return f"Refused: already posted on #{ticket_id} for {release_version}. Nothing was posted."
                 covered.update(keys)
-            if covered.issuperset(jira_keys):
-                return f"Refused: already posted on #{ticket_id} for {', '.join(jira_keys)}. Nothing was posted."
+            overlap = requested & covered
+            if overlap:
+                return (f"Refused: already posted on #{ticket_id} for {', '.join(sorted(overlap))}. "
+                        "Nothing was posted. Review a fresh draft for any remaining fixes.")
             reopen = {"status": "open"} if ticket.status == "hold" else {}
-            # Send only the id, the comment and that status, so no other field can be overwritten.
+            # Require the exact ticket revision checked above, including its tag and status.
             self.client.tickets.update(ZenpyTicket(
                 id=ticket_id,
+                safe_update=True,
+                updated_stamp=ticket.updated_at,
                 comment=Comment(
                     body=f"[release-watch {release_version}: {', '.join(jira_keys)}] "
                          f"Draft reply, review before sending:\n\n{note.strip()}",
@@ -196,8 +214,10 @@ class ZendeskClient:
             ))
             moved = " Status changed from on-hold to open." if reopen else ""
             return f"Internal note posted on #{ticket_id}.{moved}"
-        except Exception as e:
-            raise Exception(f"Failed to add internal note on ticket {ticket_id}: {str(e)}")
+        except APIException as exc:
+            if getattr(exc.response, "status_code", None) == 409:
+                return f"Refused: #{ticket_id} changed during review. Refresh the draft. Nothing was posted."
+            raise
 
     def search_tickets(
         self,
