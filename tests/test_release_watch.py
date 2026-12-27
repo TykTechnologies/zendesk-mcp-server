@@ -50,7 +50,7 @@ class ReleaseWatch(unittest.TestCase):
     def note(self, version="5.16.3", keys=("TT-1",), text=None):
         if text is None:
             text = "Fixed " + " and ".join(keys)
-        return self.client.add_internal_note(123, text, version, list(keys))
+        return self.client.add_internal_note(123, text, version)
 
     def test_private_minimal_update_only_hold_reopens(self):
         for status in ("new", "open", "pending", "hold"):
@@ -75,13 +75,17 @@ class ReleaseWatch(unittest.TestCase):
 
     def test_refuses_invalid_or_unlinked_drafts(self):
         for kwargs in (dict(keys=()), dict(keys=("TT-2",)), dict(keys=("OTHER-1",)),
-                       dict(text="TT-20"), dict(text="TT-1 and TT-2"), dict(text=" "),
-                       dict(version="5.x"), dict(text="TT-1 and TT-20")):
+                       dict(text="TT-1 and TT-2"), dict(text=" "), dict(version="5.x")):
             with self.subTest(kwargs=kwargs):
                 self.assertTrue(self.note(**kwargs).startswith("Refused"))
         self.ticket["custom_fields"] = []
         self.assertTrue(self.note().startswith("Refused"))
         self.assertFalse(self.updates)
+
+    def test_header_lists_each_key_once_in_note_order(self):
+        self.assertIn("Internal note posted", self.note(text="TT-20 and TT-1. TT-20: details"))
+        body = self.updates[-1]["comment"]["body"]
+        self.assertTrue(body.startswith("[release-watch 5.16.3: TT-20, TT-1] "))
 
     def test_backport_and_partial_overlap(self):
         self.note()
