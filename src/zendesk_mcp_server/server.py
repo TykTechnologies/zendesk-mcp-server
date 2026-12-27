@@ -191,13 +191,12 @@ def create_ticket_comment(ticket_id: int, comment: str, public: bool = True) -> 
     return f"Comment created successfully: {result}"
 
 
-@server.tool(name="add_internal_note", description="Add a private note with a release-watch draft to a Zendesk ticket. Never visible to the customer. Reopens the ticket if it is on hold. jira_keys: the TT keys of the fixed bugs the note covers. Returns 'Refused: ...' when the ticket is not allowed or already has the note.")
-def add_internal_note(ticket_id: int, note: str, release_version: str, jira_keys: list[str]) -> str:
+@server.tool(name="add_internal_note", description="Add a private note with a release-watch draft to a Zendesk ticket. Never visible to the customer. Reopens the ticket if it is on hold. The note must name the TT keys of the fixed bugs. Returns 'Refused: ...' when the ticket is not allowed or already has the note.")
+def add_internal_note(ticket_id: int, note: str, release_version: str) -> str:
     return zendesk_client.add_internal_note(
         ticket_id=ticket_id,
         note=note,
         release_version=release_version,
-        jira_keys=jira_keys,
     )
 
 

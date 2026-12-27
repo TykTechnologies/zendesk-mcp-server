@@ -151,19 +151,18 @@ class ZendeskClient:
         except Exception as e:
             raise Exception(f"Failed to post comment on ticket {ticket_id}: {str(e)}")
 
-    def add_internal_note(self, ticket_id: int, note: str, release_version: str, jira_keys: List[str]) -> str:
+    def add_internal_note(self, ticket_id: int, note: str, release_version: str) -> str:
         """
         Add a private note holding a release-watch draft. There is deliberately no way to make it
         public. Pilot: only tickets tagged release-watch-pilot are accepted. An on-hold ticket is
-        set to open in the same update. jira_keys are the fixed bugs the note covers: a ticket whose
-        earlier notes cover even part of the draft is refused, whatever the release.
+        set to open in the same update. The TT keys named in the note are the fixed bugs it covers: a
+        ticket whose earlier notes cover even part of the draft is refused, whatever the release.
         """
         if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", release_version):
             return "Refused: release_version must be number.number.number. Nothing was posted."
-        if not jira_keys or not all(re.fullmatch(r"TT-[0-9]+", key) for key in jira_keys):
-            return "Refused: jira_keys must list the TT keys this note covers. Nothing was posted."
-        if not note.strip():
-            return "Refused: the note is empty. Nothing was posted."
+        jira_keys = list(dict.fromkeys(re.findall(r"\bTT-[0-9]+\b", note)))
+        if not jira_keys:
+            return "Refused: the note must name the TT key of each fix. Nothing was posted."
         try:
             # Zenpy caches tickets; the tag and status checks must see the current ticket.
             self.client.purge_cache("ticket")
@@ -183,8 +182,8 @@ class ZendeskClient:
                 for key in str(field.get("value") or "").split(",")
             }
             requested = set(jira_keys)
-            if requested != set(re.findall(r"\bTT-[0-9]+\b", note)) or not requested <= linked:
-                return f"Refused: draft keys must match jira_keys and be linked to #{ticket_id}."
+            if not requested <= linked:
+                return f"Refused: every TT key in the draft must be linked to #{ticket_id}. Nothing was posted."
             covered = set()
             for existing in self.client.tickets.comments(ticket=ticket_id):
                 header = re.match(r"\s*\[release-watch ([0-9.]+)([^\]]*)\]", existing.body or "")
