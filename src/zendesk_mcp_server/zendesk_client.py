@@ -154,7 +154,7 @@ class ZendeskClient:
     def add_internal_note(self, ticket_id: int, note: str, release_version: str) -> str:
         """
         Add a private note holding a release-watch draft. There is deliberately no way to make it
-        public. Pilot: only tickets tagged release-watch-pilot are accepted. An on-hold ticket is
+        public. Only tickets tagged release-watch are accepted. An on-hold ticket is
         set to open in the same update. The TT keys named in the note are the fixed bugs it covers: a
         ticket whose earlier notes cover even part of the draft is refused, whatever the release.
         """
@@ -167,8 +167,8 @@ class ZendeskClient:
             # Zenpy caches tickets; the tag and status checks must see the current ticket.
             self.client.purge_cache("ticket")
             ticket = self.client.tickets(id=ticket_id)
-            if "release-watch-pilot" not in (ticket.tags or []):
-                return f"Refused: #{ticket_id} has no release-watch-pilot tag. Nothing was posted."
+            if "release-watch" not in (ticket.tags or []):
+                return f"Refused: #{ticket_id} has no release-watch tag. Nothing was posted."
             if ticket.status not in ("new", "open", "pending", "hold"):
                 return f"Refused: #{ticket_id} is {ticket.status}. Nothing was posted."
             if not ticket.updated_at:
