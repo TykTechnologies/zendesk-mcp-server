@@ -13,7 +13,7 @@ with patch.dict(os.environ, ZENDESK_SUBDOMAIN="example", ZENDESK_EMAIL="test@exa
 
 class ReleaseWatch(unittest.TestCase):
     def setUp(self):
-        self.ticket = dict(id=123, status="open", tags=["release-watch-pilot"],
+        self.ticket = dict(id=123, status="open", tags=["release-watch"],
                            updated_at="2026-12-01T09:45:10Z",
                            custom_fields=[dict(id=360015511059, value="TT-1, TT-20")])
         self.history = []
